@@ -1,0 +1,278 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# zydra in real terminals on macOS, Windows and Linux distributions (in
+# containers): build, the client's tests (macOS, Windows), then the local
+# desktop and `zydra cloud` (against the recorded desktops of
+# tests/platforms_replay.rs) in each terminal the runner can open, the
+# release's packages installed with each system's own tool, screenshots and
+# logs as the run's artifacts. By hand only, never on a push:
+#   gh workflow run platforms.yml [-f macos='["macos-15"]'] [-f windows=false] [-f linux=false]
+# In the private repository this file is backend/zydra-client/ci/platforms.yml;
+# the export puts it at .github/workflows/platforms.yml.
+name: Platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS runners, a JSON list ([] for none)
+        default: '["macos-15", "macos-15-intel"]'
+      windows:
+        description: run the Windows job
+        type: boolean
+        default: true
+      linux:
+        description: run the Linux distribution jobs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  ZYDRA_NO_UPDATE_CHECK: "1"
+  # zydra-client/target in both layouts: its own workspace (the private
+  # repository) and the root workspace of the public one.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/zydra-client/target
+
+jobs:
+  macos:
+    if: inputs.macos != '[]'
+    name: macos (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.macos) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: zydra-client
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zydra-client -> target
+      - name: Terminals
+        continue-on-error: true
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          for cask in kitty wezterm ghostty iterm2; do
+            brew install --cask "$cask" || echo "::warning::brew install --cask $cask failed"
+          done
+          # Gatekeeper asks before a downloaded app first opens; no one clicks
+          # Open on a runner.
+          for app in Ghostty iTerm kitty WezTerm; do
+            [ -d "/Applications/$app.app" ] && xattr -dr com.apple.quarantine "/Applications/$app.app"
+          done
+          ls /Applications
+      - name: Build zydra (release)
+        run: cargo build --locked --release
+      # Every test file, after a failure too, on the arm64 runner only
+      # (ci.yml runs them on each push); the Intel runner builds and drives.
+      - name: Test zydra
+        continue-on-error: true
+        if: matrix.os == 'macos-15'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cargo test --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/out/test.txt"
+          exit "${PIPESTATUS[0]}"
+      - name: Recorded desktops
+        shell: bash
+        run: |
+          bin=$(cargo test --locked --test platforms_replay --no-run --message-format=json | jq -r 'select(.target.name == "platforms_replay" and .executable != null) | .executable' | tail -n 1)
+          export ZYDRA_REPLAY_SECONDS=2400
+          for layout in tiling cosmoja; do
+            dir="$RUNNER_TEMP/replay" stream=desktop
+            [ "$layout" = cosmoja ] && dir="$RUNNER_TEMP/replay-cosmoja" stream=cosmoja
+            ZYDRA_REPLAY_DIR="$dir" ZYDRA_REPLAY_STREAM="$stream" nohup "$bin" \
+              --ignored --nocapture >"$RUNNER_TEMP/replay-$layout.log" 2>&1 &
+            for _ in $(seq 90); do [ -s "$dir/port" ] && break; sleep 1; done
+            echo "$layout: port $(cat "$dir/port")"
+          done
+      - name: zydra in Terminal, Kitty, WezTerm, Ghostty and iTerm2
+        # Leaves the upload time inside the job's 50 minutes.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          ./target/release/zydra --version
+          bash packaging/platforms/macos.sh "$PWD/target/release/zydra" "$RUNNER_TEMP/out" "$RUNNER_TEMP/replay"
+          cp "$RUNNER_TEMP"/replay-*.log "$RUNNER_TEMP/out/" || true
+      - name: The Homebrew formula, installed from a local archive
+        continue-on-error: true
+        run: bash packaging/platforms/brew.sh "$PWD/target/release/zydra" "$RUNNER_TEMP/out/brew"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platforms-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+
+  windows:
+    if: inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: zydra-client
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zydra-client -> target
+      - name: Terminals
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $terms = "$env:RUNNER_TEMP\terms"
+          New-Item -ItemType Directory -Force -Path "$terms\wt", "$terms\wez" | Out-Null
+          gh release download -R microsoft/terminal --pattern '*_x64.zip' --dir "$terms\wt"
+          Get-ChildItem "$terms\wt\*.zip" | ForEach-Object { Expand-Archive $_.FullName -DestinationPath "$terms\wt" }
+          gh release download -R wezterm/wezterm --pattern 'WezTerm-windows-*.zip' --dir "$terms\wez"
+          Get-ChildItem "$terms\wez\*.zip" | ForEach-Object { Expand-Archive $_.FullName -DestinationPath "$terms\wez" }
+          Get-ChildItem -Recurse $terms -Include WindowsTerminal.exe, wezterm.exe | ForEach-Object FullName
+          Get-Command wt.exe -ErrorAction SilentlyContinue | ForEach-Object Source
+      - name: Build zydra (release)
+        run: cargo build --locked --release
+      - name: Test zydra
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cargo test --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/out/test.txt"
+          exit "${PIPESTATUS[0]}"
+      - name: Recorded desktops
+        shell: bash
+        run: |
+          bin=$(cargo test --locked --test platforms_replay --no-run --message-format=json | jq -r 'select(.target.name == "platforms_replay" and .executable != null) | .executable' | tail -n 1)
+          export ZYDRA_REPLAY_SECONDS=2400
+          for layout in tiling cosmoja; do
+            dir="$RUNNER_TEMP/replay" stream=desktop
+            [ "$layout" = cosmoja ] && dir="$RUNNER_TEMP/replay-cosmoja" stream=cosmoja
+            ZYDRA_REPLAY_DIR="$dir" ZYDRA_REPLAY_STREAM="$stream" nohup "$bin" \
+              --ignored --nocapture >"$RUNNER_TEMP/replay-$layout.log" 2>&1 &
+            for _ in $(seq 90); do [ -s "$dir/port" ] && break; sleep 1; done
+            echo "$layout: port $(cat "$dir/port")"
+          done
+      - name: zydra in conhost, Windows Terminal and WezTerm
+        shell: pwsh
+        run: |
+          $terms = "$env:RUNNER_TEMP\terms"
+          $wt = Get-ChildItem -Recurse -Path "$terms\wt" -Filter WindowsTerminal.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $wez = Get-ChildItem -Recurse -Path "$terms\wez" -Filter wezterm.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          ./packaging/platforms/windows.ps1 -Zydra "$PWD\target\release\zydra.exe" -Out "$env:RUNNER_TEMP\out" `
+            -Replay "$env:RUNNER_TEMP\replay" -WindowsTerminal "$($wt.FullName)" -WezTerm "$($wez.FullName)"
+          Copy-Item "$env:RUNNER_TEMP\replay-*.log" "$env:RUNNER_TEMP\out\" -ErrorAction SilentlyContinue
+      - name: The Chocolatey package and winget manifests, from a local zip
+        continue-on-error: true
+        shell: pwsh
+        run: ./packaging/platforms/choco.ps1 -Zydra "$PWD\target\release\zydra.exe" -Out "$env:RUNNER_TEMP\out\choco"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platforms-windows
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+
+  # Linux distributions in containers on the runner (packaging/platforms/linux):
+  # each distribution's own terminals on Xvfb (foot on a headless sway), real
+  # key events, the static musl zydra, the recorded desktops served on the
+  # runner. RUNS: TERMINAL[:SCENARIO,...] (default desktop,cloud).
+  linux:
+    if: inputs.linux
+    name: linux (${{ matrix.distro }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            runs: "xterm xterm-sixel kitty:desktop,cloud,browser wezterm ghostty alacritty foot gnome-terminal konsole xterm:gui xterm:noxvfb"
+          - distro: ubuntu
+            runs: "xterm xterm-sixel kitty:desktop,cloud,browser wezterm alacritty foot gnome-terminal konsole xterm:gui xterm:noxvfb"
+          - distro: debian
+            runs: "xterm kitty xterm:gui xterm:noxvfb"
+          - distro: fedora
+            runs: "xterm kitty:desktop,cloud,browser xterm:gui xterm:noxvfb"
+          - distro: alpine
+            runs: "xterm kitty:desktop,cloud,browser xterm:gui xterm:noxvfb"
+          - distro: opensuse
+            runs: "xterm kitty xterm:gui xterm:noxvfb"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: zydra-client
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zydra-client -> target
+      - name: Distribution image
+        run: bash packaging/platforms/linux/images.sh "${{ matrix.distro }}" 2>&1 | tail -n 20
+      - name: Build zydra (static musl)
+        run: |
+          sudo apt-get install -y --no-install-recommends musl-tools imagemagick >/dev/null
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/zydra
+      - name: Recorded desktops
+        run: |
+          bin=$(cargo test --locked --test platforms_replay --no-run --message-format=json | jq -r 'select(.target.name == "platforms_replay" and .executable != null) | .executable' | tail -n 1)
+          for layout in tiling cosmoja; do
+            stream=desktop; [ "$layout" = cosmoja ] && stream=cosmoja
+            ZYDRA_REPLAY_DIR="$RUNNER_TEMP/replay/$layout" ZYDRA_REPLAY_STREAM="$stream" ZYDRA_REPLAY_SECONDS=5000 \
+              nohup "$bin" --ignored --nocapture >"$RUNNER_TEMP/replay-$layout.log" 2>&1 &
+            for _ in $(seq 90); do [ -s "$RUNNER_TEMP/replay/$layout/port" ] && break; sleep 1; done
+            echo "$layout: port $(cat "$RUNNER_TEMP/replay/$layout/port")"
+          done
+      # Ubuntu 24.04 runners restrict unprivileged user namespaces through
+      # AppArmor, which Chromium's sandbox (terminal-browser) needs; a desktop
+      # Ubuntu user installs terminal-browser's profile with `terminal-browser setup`.
+      - name: Unprivileged user namespaces for Chromium
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: zydra in the distribution's terminals
+        env:
+          RUNS: ${{ matrix.runs }}
+        run: |
+          export ZYDRA="$PWD/target/x86_64-unknown-linux-musl/release/zydra" REPLAY_DIR="$RUNNER_TEMP/replay"
+          out="$RUNNER_TEMP/out"
+          for run in $RUNS; do
+            terminal=${run%%:*} scenarios=desktop,cloud
+            [ "$run" = "$terminal" ] || scenarios=${run#*:}
+            echo "::group::$terminal $scenarios"
+            # shellcheck disable=SC2086
+            timeout 900 bash packaging/platforms/linux/run.sh "${{ matrix.distro }}" "$terminal" "$out/$terminal-${scenarios//,/-}" ${scenarios//,/ } || echo "::warning::$terminal $scenarios: exit $?"
+            cat "$out/$terminal-${scenarios//,/-}/steps.txt" || true
+            echo "::endgroup::"
+          done
+          cp "$RUNNER_TEMP"/replay-*.log "$out/" || true
+      - name: The release's package, installed with the distribution's tool
+        continue-on-error: true
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          PATH="$(go env GOPATH)/bin:$PATH"
+          export PATH
+          bash packaging/platforms/linux/install.sh "${{ matrix.distro }}" \
+            "$PWD/target/x86_64-unknown-linux-musl/release/zydra" "$RUNNER_TEMP/out/install"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platforms-linux-${{ matrix.distro }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

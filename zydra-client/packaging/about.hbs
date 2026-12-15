@@ -1,0 +1,17 @@
+{{!-- SPDX-License-Identifier: AGPL-3.0-only --}}
+Third-party software in zydra
+=============================
+
+zydra is AGPL-3.0-only (LICENSE). It links the crates below, under their
+own licences.
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}} ({{{id}}}), used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

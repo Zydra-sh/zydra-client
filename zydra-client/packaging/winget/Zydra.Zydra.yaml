@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
+PackageIdentifier: Zydra.Zydra
+PackageVersion: "@VERSION@"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.28.0
