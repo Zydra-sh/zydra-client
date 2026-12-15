@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Family 3: pixel windows as lossless damage rects. Video is reserved as a
+//! capability; protocol version 1 has no video messages.
+//!
+//! A window's surface changes in commits. A commit is one or more `Damage`
+//! frames for the window with the same `commit` number, in order; the one
+//! with `last` ends it. A client applies a commit's rects together when
+//! `last` arrives, so a commit split over several frames never tears.
+//!
+//! - The server sends `Size` before the first commit of every pixel window
+//!   (on attach and on resync too) and before any size change. A client
+//!   drops damage for a window with no `Size` yet.
+//! - Commit numbers rise by one per commit for each window. A keyframe is a
+//!   commit whose rects together cover the whole surface; every one of its
+//!   frames says so in `keyframe`, so it can span several frames.
+//! - The first commit after a `Size` is a keyframe.
+//! - Under credit pressure the server drops whole older commits, never part
+//!   of one. After a drop, the next commit it sends for that window is a
+//!   keyframe.
+//! - A client that sees a gap in a window's commit numbers before a commit
+//!   that is not a keyframe drops that commit and sends `Resync(Tile)` for
+//!   the window, unless a keyframe arrives first.
+
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+
+use crate::common::PixelRect;
+
+pub const FAMILY: u8 = 3;
+pub const VERSION: u8 = 1;
+
+/// The largest rect, in pixels, the server sends as raw RGBA, and only to
+/// clients that advertised `Capability::TILE_RGBA`.
+pub const MAX_RGBA_PIXELS: u32 = 64 * 64;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Tile {
+    /// The window's surface has a new size and its old pixels are gone. A
+    /// keyframe commit follows.
+    Size { window: u32, width: u32, height: u32 },
+    Damage(Damage),
+}
+
+/// New pixels for a rect of a window's surface, part of a commit. A client
+/// drops damage whose surface size differs from the last `Size` it saw for
+/// the window: it is stale.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Damage {
+    pub window: u32,
+    /// The window's commit number.
+    pub commit: u64,
+    /// The commit's rects together cover the whole surface.
+    pub keyframe: bool,
+    /// The commit's final frame: the client shows the commit now.
+    pub last: bool,
+    /// The full surface size.
+    pub width: u32,
+    pub height: u32,
+    /// Where the pixels go, inside the surface.
+    pub rect: PixelRect,
+    pub format: TileFormat,
+    /// A PNG of the rect's size, or `rect.width * rect.height * 4` bytes of
+    /// RGBA rows top to bottom.
+    #[serde(with = "crate::common::bytes")]
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum TileFormat {
+    #[default]
+    Png,
+    /// Uncompressed RGBA, at most [`MAX_RGBA_PIXELS`].
+    Rgba,
+}
+
+impl Damage {
+    /// Whether the rect lies inside the surface and raw data has the rect's
+    /// size. Clients drop damage that fails this.
+    pub fn is_consistent(&self) -> bool {
+        let PixelRect { x, y, width, height } = self.rect;
+        let inside = width != 0
+            && height != 0
+            && x.checked_add(width).is_some_and(|right| right <= self.width)
+            && y.checked_add(height).is_some_and(|bottom| bottom <= self.height);
+        inside
+            && match self.format {
+                TileFormat::Png => !self.data.is_empty(),
+                TileFormat::Rgba => {
+                    let pixels = u64::from(width) * u64::from(height);
+                    pixels <= u64::from(MAX_RGBA_PIXELS) && self.data.len() as u64 == pixels * 4
+                }
+            }
+    }
+}

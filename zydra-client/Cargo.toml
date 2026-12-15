@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+description = "Multiplexer locally. Desktop at ssh zydra.sh."
+homepage = "https://zydra.sh"
+# dist refuses to plan without these: `authors` is the MSI manufacturer,
+# and `repository` names the GitHub releases the installers download from.
+authors = ["Zydra <hello@zydra.sh>"]
+repository = "https://github.com/zydra-sh/zydra-client"
+publish = false
+
+[[bin]]
+name = "zydra"
+path = "src/main.rs"
+
+# Wave 1 dependencies were fixed before dispatch (phase 3 plan, wave 0);
+# the wave 2 ones came in one fetch (wave A2, 2026-12-12).
+[dependencies]
+zydra-proto = { path = "../zydra-proto", features = ["deflate", "client"] }
+# The compositor's drawing (outcome 7: Cosmoja's bar, dock, chrome and
+# glass, the backdrop) as the web timeline player takes it: no built-in
+# fonts and no live-desktop status items. Outcome 7 decides whether the
+# client turns on `embedded-font` (JetBrains Mono, 264 KiB, and the
+# fallback faces, 3.6 MiB) or finds a font on the system. Release sizes
+# measured 2026-12-12 (x86_64 glibc, opt-level "s"): 3,225,632 bytes with
+# no desktop-paint code linked, 3,439,568 with its Cosmoja compose, bar,
+# dock and chrome linked, 7,460,704 with those and `embedded-font`. With
+# everything since and opt-level 3 the glibc build is about 13.5 MB (the
+# static one about 15 MB): speed over size, 2026-12-14.
+# `live-desktop`: the status bar's live items the local desktop shows, its
+# workspace name editor (Alt+E).
+zydra-desktop-paint = { path = "../desktop-paint", default-features = false, features = ["live-desktop"] }
+# Text only: no `image-data` (it pulls the `image` crate). Wayland's data
+# control protocol beside X11, for wlroots, KDE and GNOME 47+ sessions
+# (outcome 9).
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# Kitty and iTerm2 uploads and tile decoding (outcomes 7 and 8).
+png = "0.18"
+# The wallpapers: the built-in ones the client embeds (assets/wallpapers,
+# JPEG) and the user's own picture, which the guest sends as a JPEG
+# (`cosmoja::Picture`). Pure Rust, no dependencies but zune-core; the
+# server's lock already holds this version (the `image` crate's decoder).
+zune-jpeg = "0.5"
+# The Zydra menu's phone code (`Decoration::Qr` with no modules: the
+# client makes the code of its own address). Pure Rust, no dependencies
+# without its default features (image, svg, pic); the server's lock holds
+# this version (the guest's menu code).
+qrcode = { version = "0.14", default-features = false }
+# Graphemes and their cell widths for the renderer (desktop-paint's
+# versions, so nothing new to fetch).
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+anyhow = "1"
+# Raw mode, the alternate screen, the size and the Windows console mode
+# only. No `events`: the client reads stdin bytes itself on every OS and
+# parses VT input with one parser (src/term/input.rs).
+crossterm = { version = "0.29", default-features = false, features = ["windows"] }
+directories = "6"
+lexopt = "0.3"
+# russh 0.65 from crates.io, newer than the server's vendored 0.63: 0.65
+# has rsa 0.10.0 (the Marvin fix) and needs Rust 1.89. ring, not aws-lc-rs,
+# so musl, FreeBSD and windows-gnu cross builds need no cmake or assembler
+# toolchain (the single-binary spike's choice); rsa for users' RSA keys.
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+# Cell text: one grapheme inline, no allocation per cell (src/frame.rs).
+smol_str = "0.3"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros", "signal"] }
+# The local desktop:
+# `zydra --local-server` runs shells in PTYs (portable-pty) with
+# alacritty_terminal as the emulator, lays them out with the
+# guest's Tiling and Cosmoja (zydra-layout) and encodes keys as the guest
+# does (zydra-term-input). Always resolved, so one lock serves both
+# builds; the `local` feature gates the code, and `--no-default-features`
+# stays a cloud-only build for the size comparison.
+portable-pty = "0.9"
+alacritty_terminal = "0.26"
+zydra-layout = { path = "../zydra-layout" }
+zydra-term-input = { path = "../zydra-term-input" }
+# The local settings file and the server's saved layout (local.json).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The client's own Ed25519 key takes its seed from the OS (getrandom 0.4,
+# already in the lock through russh).
+getrandom = "0.4"
+# `zydra update` and the once-a-day nudge: HTTPS with rustls on ring, as
+# russh uses ring, and Mozilla's roots built in (webpki-roots), so a static
+# musl binary needs no system certificate store. Not axoupdater: it always
+# pulls reqwest 0.13 with aws-lc-rs (a C build that the musl, FreeBSD and
+# windows-gnu cross builds avoid) and the `image` crate; src/update.rs reads
+# the same install receipt and runs the same installer as axoupdater does.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# ureq's `rustls` feature turns on aws-lc-rs; src/update.rs hands it
+# rustls's ring provider instead.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[features]
+default = ["local"]
+local = []
+
+[target.'cfg(unix)'.dependencies]
+# The local server's socket rules: the peer's uid (SO_PEERCRED,
+# getpeereid), ownership and mode checks, signals to its children.
+libc = "0.2"
+# GUI apps in the local desktop by capture (src/mux/capture, a spike): an
+# X server of their own, pictures over MIT-SHM woken by DAMAGE, input with
+# XTEST. Pure Rust, and already in the lock (arboard's clipboard).
+# COMPOSITE: every window of the private display draws into a picture of
+# its own, so the tiles of several apps can share one display.
+x11rb = { version = "0.13", features = ["shm", "xtest", "damage", "composite"] }
+# Apps rows' icons in the launcher: SVG icon files (the server's version,
+# no text, system fonts or embedded raster images).
+resvg = { version = "0.48", default-features = false }
+# "Capture a window" (src/mux/capture/portal.rs): the desktop portal's
+# ScreenCast and RemoteDesktop over the session bus. Pure Rust, on the
+# Tokio the client already has; only a Wayland session ever reaches it.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[target.'cfg(target_env = "musl")'.dependencies]
+# The static musl builds allocate with mimalloc: musl's own allocator cost
+# them about a quarter of their frame rate (a picture-heavy draw allocates
+# and frees a lot), next to the same commit built against glibc.
+mimalloc = { version = "0.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# ENABLE_VIRTUAL_TERMINAL_INPUT on the console input handle (crossterm's own
+# console wrapper, so no second Windows API crate).
+crossterm_winapi = "0.9"
+
+[dev-dependencies]
+# tests/fake_server.rs: a russh server on 127.0.0.1 replaying recorded
+# streams (russh's server side is in the same crate).
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+# The screen tests run `zydra` in a pseudo-terminal (ConPTY on Windows)
+# and parse what it draws.
+portable-pty = "0.9"
+vt100 = "0.16"
+
+# dist: this package is the app (`publish = false` hides a package from dist
+# unless it opts in). Every archive carries the crate licences
+# (packaging/third-party.sh writes THIRD_PARTY.txt into the crate before
+# `dist build`). The shell and PowerShell installers install the binary
+# alone, which prints the same file with `zydra --licenses`.
+[package.metadata.dist]
+dist = true
+include = ["THIRD_PARTY.txt"]
+
+[package.metadata.wix]
+upgrade-guid = "9D703648-7758-4891-8424-933DA09DA283"
+path-guid = "C7D786D8-56AF-49EC-AFC8-1F1E3BB7E603"
+license = false
+eula = false

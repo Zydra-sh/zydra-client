@@ -1,0 +1,1129 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Release on a `v*` tag. backend/scripts/public-export.sh puts this file at
+# .github/workflows/release.yml in the public repository, whose root is the
+# Cargo workspace of zydra-client/ and the crates it uses by path. Every dist
+# and cargo command runs in zydra-client/, with CARGO_TARGET_DIR at
+# zydra-client/target (env below), so the paths in this file name the same
+# files as in the private repository, where zydra-client/ is a workspace of
+# its own.
+#
+# The base is the workflow `dist generate --mode ci` writes for cargo-dist
+# 0.31 (Copyright 2022-2024 axodotdev, MIT or Apache-2.0), adapted:
+#   - CI (ci.yml) runs first; only tags start a release;
+#   - THIRD_PARTY.txt comes from cargo-about (packaging/third-party.sh)
+#     before any build, so the archives, packages and `zydra --licenses`
+#     carry the licences of exactly the locked crates;
+#   - macOS and Windows binaries are signed between two `dist build` runs:
+#     the first builds, the binary is signed in place, the second packages it
+#     again with the same flags (cargo finds nothing to rebuild) and writes
+#     the checksums of the signed archives. Every signing step is skipped
+#     while its secrets are missing;
+#   - each packaged artifact runs `zydra --version` on its own OS;
+#   - FreeBSD is cross-built with cargo zigbuild and smoke-run in a VM;
+#   - nfpm makes the .deb and .rpm from the static musl binaries, and
+#     appimagetool (pinned in packaging/appimage/fetch-tools.sh) the
+#     AppImages; each runs in Debian 12 / Ubuntu 24.04 containers;
+#   - source.tar.gz is the whole repository, not dist's zydra-client/ alone,
+#     because the Void template and the NUR package build zydra-client/
+#     beside zydra-proto/, desktop-paint/, timeline-format/ and ui/;
+#   - the release gets SHA256SUMS (minisign-signed when the key is set) and
+#     GitHub artifact attestations;
+#   - render-packages fills the registry files (packaging/render.sh) from
+#     the release's assets and checks them with each registry's tools
+#     (packaging/check.sh);
+#   - publishing to the Homebrew tap, the apt repository, winget,
+#     Chocolatey, the AUR and NUR stays off until the package names are
+#     settled: each publishing job runs only when the repository variable
+#     PUBLISH_PACKAGES is 'true'.
+#
+# Secrets (each optional; its steps are skipped without it):
+#   macOS signing: APPLE_CERTIFICATE (base64 .p12, Developer ID Application),
+#     APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY
+#   macOS notarization: APPLE_API_KEY (base64 .p8 App Store Connect key),
+#     APPLE_API_KEY_ID, APPLE_API_ISSUER
+#   macOS .pkg: APPLE_INSTALLER_CERTIFICATE (base64 .p12, Developer ID
+#     Installer), APPLE_INSTALLER_CERTIFICATE_PASSWORD,
+#     APPLE_INSTALLER_IDENTITY
+#   Windows, Azure Artifact Signing: AZURE_TENANT_ID, AZURE_CLIENT_ID,
+#     AZURE_CLIENT_SECRET, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT,
+#     AZURE_CERTIFICATE_PROFILE
+#   Windows, signtool with an OV certificate (used when Azure is not set):
+#     WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
+#   SHA256SUMS: MINISIGN_SECRET_KEY (the key file's text), MINISIGN_PASSWORD
+#   Publishing: HOMEBREW_TAP_DEPLOY_KEY, APT_REPO_DEPLOY_KEY and
+#     ARCH_REPO_DEPLOY_KEY (private halves of SSH deploy keys with write
+#     access on the tap, apt and arch repos), WINGET_TOKEN,
+#     CHOCOLATEY_API_KEY, AUR_SSH_PRIVATE_KEY and NUR_TOKEN (each job skips
+#     without its own), APT_SIGNING_KEY and ARCH_SIGNING_KEY (armored secret
+#     keys), APT_SIGNING_PASSPHRASE, ARCH_SIGNING_PASSPHRASE; variables
+#     HOMEBREW_TAP, NUR_REPO, APT_REPO and ARCH_REPO (owner/name), APT_URL
+#     (optional).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/zydra-client/target
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # Run 'dist plan' (or host) to determine what tasks we need to do
+  plan:
+    needs: ci
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: zydra-client
+    outputs:
+      val: ${{ steps.plan.outputs.manifest }}
+      tag: ${{ github.ref_name }}
+      tag-flag: ${{ format('--tag={0}', github.ref_name) }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      # Cargo.toml's `repository` names the GitHub releases the installers
+      # and the Homebrew formula download from. GitHub names are
+      # case-insensitive (the org is `Zydra-sh`, the manifest says
+      # `zydra-sh`), so the check is too.
+      - name: Check the crate's repository is this one
+        shell: bash
+        run: |
+          repository=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "zydra-client") | .repository')
+          if [ "${repository,,}" != "https://github.com/${GITHUB_REPOSITORY,,}" ]; then
+            echo "::error::zydra-client/Cargo.toml has repository = \"$repository\"; the installers would download from there. Set it to https://github.com/$GITHUB_REPOSITORY."
+            exit 1
+          fi
+      - name: Install dist
+        # we specify bash to get pipefail; it guards against the `curl` command
+        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        shell: bash
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.31.0/cargo-dist-installer.sh | sh"
+      - name: Cache dist
+        uses: actions/upload-artifact@v6
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/dist
+      - id: plan
+        run: |
+          dist host --steps=create "--tag=$TAG" --output-format=json > plan-dist-manifest.json
+          echo "dist ran successfully"
+          cat plan-dist-manifest.json
+          echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: "Upload dist-manifest.json"
+        uses: actions/upload-artifact@v6
+        with:
+          name: artifacts-plan-dist-manifest
+          path: zydra-client/plan-dist-manifest.json
+
+  # THIRD_PARTY.txt for every build, package and the release itself (the
+  # Void template and render.sh take it as a release asset).
+  third-party:
+    needs: ci
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: zydra-client
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.0
+      - name: Write THIRD_PARTY.txt
+        run: |
+          cargo fetch --locked
+          sh packaging/third-party.sh > "$RUNNER_TEMP/THIRD_PARTY.txt"
+          if ! cmp -s "$RUNNER_TEMP/THIRD_PARTY.txt" THIRD_PARTY.txt; then
+            echo "::warning::the committed zydra-client/THIRD_PARTY.txt differs from cargo-about's; the release uses cargo-about's"
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: third-party
+          path: ${{ runner.temp }}/THIRD_PARTY.txt
+
+  # Build and packages all the platform-specific things
+  build-local-artifacts:
+    name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
+    # Let the initial task tell us to not run (currently very blunt)
+    needs:
+      - plan
+      - third-party
+    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
+    strategy:
+      fail-fast: false
+      # Target platforms/runners are computed by dist in create-release.
+      # Each member of the matrix has the following arguments:
+      #
+      # - runner: the github runner
+      # - dist-args: cli flags to pass to dist
+      # - install-dist: expression to run to install dist on the runner
+      #
+      # Typically there will be:
+      # - 1 "global" task that builds universal installers
+      # - N "local" tasks that build each platform's binaries and platform-specific installers
+      matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container && matrix.container.image || null }}
+    defaults:
+      run:
+        working-directory: zydra-client
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      TARGET: ${{ join(matrix.targets, '-') }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
+      DIST_ARGS: ${{ matrix.dist_args }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_INSTALLER_CERTIFICATE: ${{ secrets.APPLE_INSTALLER_CERTIFICATE }}
+      APPLE_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+      APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+      AZURE_CERTIFICATE_PROFILE: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - name: enable windows longpaths
+        run: |
+          git config --global core.longpaths true
+        working-directory: .
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Version from the tag
+        shell: bash
+        run: echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: Install Rust non-interactively if not already installed
+        if: ${{ matrix.container }}
+        run: |
+          if ! command -v cargo > /dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install dist
+        run: ${{ matrix.install_dist.run }}
+      # Get the dist-manifest
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: zydra-client/target/distrib/
+          merge-multiple: true
+      - name: Fetch THIRD_PARTY.txt
+        uses: actions/download-artifact@v7
+        with:
+          name: third-party
+          path: zydra-client/
+      - name: Install dependencies
+        run: |
+          ${{ matrix.packages_install }}
+      - name: Build artifacts
+        shell: bash
+        run: |
+          # Actually do builds and make zips and whatnot
+          # shellcheck disable=SC2086 # DIST_ARGS is a list of flags
+          dist build "$TAG_FLAG" --print=linkage --output-format=json $DIST_ARGS > dist-manifest.json
+          echo "dist ran successfully"
+
+      # Signing, macOS: Developer ID Application, hardened runtime.
+      - name: Sign zydra (macOS)
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/application.p12"
+          security import "$RUNNER_TEMP/application.p12" -k "$keychain" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          if [ -n "$APPLE_INSTALLER_CERTIFICATE" ]; then
+            printf '%s' "$APPLE_INSTALLER_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+            security import "$RUNNER_TEMP/installer.p12" -k "$keychain" -f pkcs12 -P "$APPLE_INSTALLER_CERTIFICATE_PASSWORD" -T /usr/bin/productsign
+          fi
+          rm -f "$RUNNER_TEMP"/*.p12
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,productsign: -s -k "$password" "$keychain" > /dev/null
+          # shellcheck disable=SC2046 # one keychain path per word
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "target/$TARGET/dist/zydra"
+          codesign --verify --strict --verbose=2 "target/$TARGET/dist/zydra"
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "SIGNED=1" >> "$GITHUB_ENV"
+
+      # Signing, Windows: Azure Artifact Signing when configured, else
+      # signtool with the OV certificate.
+      - name: Sign zydra.exe (Azure Artifact Signing)
+        id: azure-exe
+        if: runner.os == 'Windows' && env.AZURE_CLIENT_ID != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ env.AZURE_TENANT_ID }}
+          azure-client-id: ${{ env.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ env.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ env.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ env.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\zydra-client\target\${{ env.TARGET }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Mark zydra.exe signed (Azure)
+        if: steps.azure-exe.outcome == 'success'
+        shell: bash
+        run: echo "SIGNED=1" >> "$GITHUB_ENV"
+      - name: Sign zydra.exe (signtool)
+        if: runner.os == 'Windows' && env.AZURE_CLIENT_ID == '' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signtool = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD "target\$env:TARGET\dist\zydra.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "SIGNTOOL=$signtool" >> $env:GITHUB_ENV
+          "SIGNING_PFX=$pfx" >> $env:GITHUB_ENV
+          "SIGNED=1" >> $env:GITHUB_ENV
+
+      # Package the signed binary again: same dist flags, so cargo has
+      # nothing to rebuild and the archives, the MSI and their checksums
+      # hold the signed binary.
+      - name: Package the signed binary
+        if: env.SIGNED == '1'
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086 # DIST_ARGS is a list of flags
+          dist build "$TAG_FLAG" --print=linkage --output-format=json $DIST_ARGS > dist-manifest.json
+      - name: Check the archived binary is signed (macOS)
+        if: env.SIGNED == '1' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/signed"
+          tar -xJf "target/distrib/zydra-client-$TARGET.tar.xz" -C "$RUNNER_TEMP/signed"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/signed/zydra-client-$TARGET/zydra"
+      - name: Check the archived binary is signed (Windows)
+        if: env.SIGNED == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'signed'
+          Expand-Archive -Path "target\distrib\zydra-client-$env:TARGET.zip" -DestinationPath $dir
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter zydra.exe | Select-Object -First 1
+          $signature = Get-AuthenticodeSignature $exe.FullName
+          if ($signature.Status -ne 'Valid') { throw "zydra.exe in the zip is not signed: $($signature.Status)" }
+
+      # The MSI is built around the signed exe; signing the MSI itself
+      # changes its bytes, so its checksum file and its entry in the build
+      # manifest are written again.
+      - name: Sign the MSI (Azure Artifact Signing)
+        id: azure-msi
+        if: runner.os == 'Windows' && env.SIGNED == '1' && env.AZURE_CLIENT_ID != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ env.AZURE_TENANT_ID }}
+          azure-client-id: ${{ env.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ env.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ env.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ env.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\zydra-client\target\distrib
+          files-folder-filter: msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Sign the MSI (signtool)
+        id: signtool-msi
+        if: runner.os == 'Windows' && env.SIGNTOOL != ''
+        shell: pwsh
+        run: |
+          Get-ChildItem target\distrib\*.msi | ForEach-Object {
+            & $env:SIGNTOOL sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $env:SIGNING_PFX /p $env:WINDOWS_CERTIFICATE_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Remove-Item $env:SIGNING_PFX
+      - name: Checksums of the signed MSI
+        if: steps.azure-msi.outcome == 'success' || steps.signtool-msi.outcome == 'success'
+        shell: bash
+        run: |
+          for msi in target/distrib/*.msi; do
+            name=${msi##*/}
+            sum=$(sha256sum "$msi" | cut -d' ' -f1)
+            printf '%s *%s\n' "$sum" "$name" > "$msi.sha256"
+            jq --arg name "$name" --arg sum "$sum" '.artifacts[$name].checksums.sha256 = $sum' dist-manifest.json > dist-manifest.json.new
+            mv dist-manifest.json.new dist-manifest.json
+          done
+
+      # Notarization does not change the binary, so the checksums stand.
+      # A bare binary cannot be stapled; Gatekeeper checks it online.
+      - name: Notarize zydra (macOS)
+        if: runner.os == 'macOS' && env.SIGNED == '1' && env.APPLE_API_KEY != ''
+        shell: bash
+        run: |
+          printf '%s' "$APPLE_API_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          ditto -c -k --keepParent "target/$TARGET/dist/zydra" "$RUNNER_TEMP/zydra.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/zydra.zip" --key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --output-format json > "$RUNNER_TEMP/notary.json"
+          cat "$RUNNER_TEMP/notary.json"
+          [ "$(jq -r .status "$RUNNER_TEMP/notary.json")" = Accepted ]
+      # The browser download: a signed, notarized and stapled .pkg that
+      # installs /usr/local/bin/zydra with its licences.
+      - name: Signed .pkg (macOS)
+        if: runner.os == 'macOS' && env.SIGNED == '1' && env.APPLE_API_KEY != '' && env.APPLE_INSTALLER_CERTIFICATE != ''
+        shell: bash
+        run: |
+          root=$RUNNER_TEMP/pkgroot
+          install -d "$root/usr/local/bin" "$root/usr/local/share/doc/zydra"
+          install -m 0755 "target/$TARGET/dist/zydra" "$root/usr/local/bin/zydra"
+          install -m 0644 LICENSE THIRD_PARTY.txt "$root/usr/local/share/doc/zydra/"
+          pkgbuild --root "$root" --identifier sh.zydra.zydra --version "$VERSION" --install-location / "$RUNNER_TEMP/unsigned.pkg"
+          mkdir -p "$RUNNER_TEMP/pkg"
+          pkg=$RUNNER_TEMP/pkg/zydra-client-$TARGET.pkg
+          productsign --keychain "$KEYCHAIN" --sign "$APPLE_INSTALLER_IDENTITY" "$RUNNER_TEMP/unsigned.pkg" "$pkg"
+          xcrun notarytool submit "$pkg" --key "$NOTARY_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --output-format json > "$RUNNER_TEMP/notary-pkg.json"
+          cat "$RUNNER_TEMP/notary-pkg.json"
+          [ "$(jq -r .status "$RUNNER_TEMP/notary-pkg.json")" = Accepted ]
+          xcrun stapler staple "$pkg"
+          pkgutil --check-signature "$pkg"
+          pkgutil --expand-full "$pkg" "$RUNNER_TEMP/pkg-expanded"
+          printed=$("$(find "$RUNNER_TEMP/pkg-expanded" -type f -name zydra | head -n 1)" --version)
+          echo "$printed"
+          case $printed in "zydra $VERSION" | "zydra $VERSION "*) ;; *) false ;; esac
+          echo "PKG=1" >> "$GITHUB_ENV"
+      - name: Upload the .pkg
+        if: env.PKG == '1'
+        uses: actions/upload-artifact@v6
+        with:
+          name: extras-pkg-${{ env.TARGET }}
+          path: ${{ runner.temp }}/pkg/*.pkg
+      - name: Remove the signing keys
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN"; fi
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+      # The packaged artifact runs on its own OS.
+      - name: zydra --version from the archive
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tar -xJf "target/distrib/zydra-client-$TARGET.tar.xz" -C "$RUNNER_TEMP/smoke"
+          find "$RUNNER_TEMP/smoke" -type f -name THIRD_PARTY.txt | grep -q .
+          printed=$("$(find "$RUNNER_TEMP/smoke" -type f -name zydra | head -n 1)" --version)
+          echo "$printed"
+          case $printed in "zydra $VERSION" | "zydra $VERSION "*) ;; *) false ;; esac
+      - name: zydra --version from the zip and the MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'smoke-zip'
+          Expand-Archive -Path "target\distrib\zydra-client-$env:TARGET.zip" -DestinationPath $zip
+          if (-not (Get-ChildItem -Path $zip -Recurse -Filter THIRD_PARTY.txt)) { throw 'no THIRD_PARTY.txt in the zip' }
+          $msi = (Resolve-Path "target\distrib\zydra-client-$env:TARGET.msi").Path
+          $admin = Join-Path $env:RUNNER_TEMP 'smoke-msi'
+          Start-Process msiexec.exe -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$admin`"") -Wait -NoNewWindow
+          foreach ($dir in @($zip, $admin)) {
+            $exe = Get-ChildItem -Path $dir -Recurse -Filter zydra.exe | Select-Object -First 1
+            if (-not $exe) { throw "no zydra.exe in $dir" }
+            $printed = & $exe.FullName --version
+            Write-Output $printed
+            if ($printed -ne "zydra $env:VERSION" -and -not $printed.StartsWith("zydra $env:VERSION ")) { throw "$($exe.FullName) printed '$printed'" }
+          }
+
+      - id: cargo-dist
+        name: Post-build
+        # We force bash here just because github makes it really hard to get values up
+        # to "real" actions without writing to env-vars, and writing to env-vars has
+        # inconsistent syntax between shell and powershell.
+        shell: bash
+        run: |
+          # Parse out what we just built and upload it to scratch storage
+          {
+            echo "paths<<EOF"
+            dist print-upload-files-from-manifest --manifest dist-manifest.json
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@v6
+        with:
+          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            zydra-client/${{ env.BUILD_MANIFEST_NAME }}
+
+  # Build and package all the platform-agnostic(ish) things
+  build-global-artifacts:
+    needs:
+      - plan
+      - build-local-artifacts
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: zydra-client
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
+      TAG: ${{ needs.plan.outputs.tag }}
+      TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install cached dist
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      # Get all the local artifacts for the global tasks to use (for e.g. checksums)
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: zydra-client/target/distrib/
+          merge-multiple: true
+      - id: cargo-dist
+        shell: bash
+        run: |
+          dist build "$TAG_FLAG" --output-format=json "--artifacts=global" > dist-manifest.json
+          echo "dist ran successfully"
+
+          # dist archives zydra-client/ alone; the Void template and the NUR
+          # package build zydra-client/ beside the crates it uses by path, so
+          # source.tar.gz is the whole repository at the tag, under the same
+          # top directory as dist's. Its checksum file, its entry in
+          # sha256.sum and in the manifest follow.
+          version=${TAG#v}
+          git -C .. archive --format=tar.gz "--prefix=zydra-client-$version/" -o "$PWD/target/distrib/source.tar.gz" HEAD
+          sum=$(sha256sum target/distrib/source.tar.gz | cut -d' ' -f1)
+          printf '%s *%s\n' "$sum" source.tar.gz > target/distrib/source.tar.gz.sha256
+          awk -v sum="$sum" '$2 == "*source.tar.gz" { $1 = sum } { print }' target/distrib/sha256.sum > target/distrib/sha256.sum.new
+          mv target/distrib/sha256.sum.new target/distrib/sha256.sum
+          jq --arg sum "$sum" '.artifacts["source.tar.gz"].checksums.sha256 = $sum' dist-manifest.json > dist-manifest.json.new
+          mv dist-manifest.json.new dist-manifest.json
+
+          # Parse out what we just built and upload it to scratch storage
+          {
+            echo "paths<<EOF"
+            jq --raw-output ".upload_files[]" dist-manifest.json
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@v6
+        with:
+          name: artifacts-build-global
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            zydra-client/${{ env.BUILD_MANIFEST_NAME }}
+
+  # Tier 2: FreeBSD x86_64, built natively in a FreeBSD VM (dist has no
+  # FreeBSD target, and cargo zigbuild has no FreeBSD libc headers for
+  # ring's C), archived like dist's archives. The release goes out without
+  # it if this job fails (host's `if`).
+  freebsd:
+    needs:
+      - plan
+      - third-party
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch THIRD_PARTY.txt
+        uses: actions/download-artifact@v7
+        with:
+          name: third-party
+          path: zydra-client/
+      - name: Build, archive and --version in a FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          envs: GITHUB_REF_NAME
+          prepare: |
+            pkg install -y curl
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          run: |
+            set -e
+            . "$HOME/.cargo/env"
+            cargo build --locked --profile dist -p zydra-client
+            name=zydra-client-x86_64-unknown-freebsd
+            stage=/tmp/$name
+            mkdir -p "$stage" extras
+            cp target/dist/zydra zydra-client/LICENSE zydra-client/README.md zydra-client/THIRD_PARTY.txt "$stage/"
+            tar -cJf "extras/$name.tar.xz" -C /tmp "$name"
+            printf '%s *%s\n' "$(sha256 -q "extras/$name.tar.xz")" "$name.tar.xz" > "extras/$name.tar.xz.sha256"
+            printed=$("$stage/zydra" --version)
+            echo "$printed"
+            case $printed in "zydra ${GITHUB_REF_NAME#v}" | "zydra ${GITHUB_REF_NAME#v} "*) ;; *) false ;; esac
+            # Only extras/ needs to come back out of the VM.
+            rm -rf target
+      - uses: actions/upload-artifact@v6
+        with:
+          name: extras-freebsd
+          path: extras/
+
+  # .deb, .rpm and AppImage from the static musl binaries in dist's archives.
+  linux-packages:
+    needs:
+      - plan
+      - build-local-artifacts
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            arch: amd64
+            appimage-arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            arch: arm64
+            appimage-arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: zydra-client
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      NFPM_ARCH: ${{ matrix.arch }}
+      APPIMAGE_ARCH: ${{ matrix.appimage-arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install nfpm
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - name: Fetch the musl archive
+        uses: actions/download-artifact@v7
+        with:
+          name: artifacts-build-local-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist
+      - name: Build the .deb and .rpm
+        run: |
+          export VERSION=${TAG#v}
+          tar -xJf "$RUNNER_TEMP/dist/zydra-client-$TARGET.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p packaging/staging "$GITHUB_WORKSPACE/extras"
+          cp "$RUNNER_TEMP/zydra-client-$TARGET/zydra" "$RUNNER_TEMP/zydra-client-$TARGET/THIRD_PARTY.txt" packaging/staging/
+          nfpm package -f packaging/nfpm.yaml -p deb -t "$GITHUB_WORKSPACE/extras/"
+          nfpm package -f packaging/nfpm.yaml -p rpm -t "$GITHUB_WORKSPACE/extras/"
+          ls -l "$GITHUB_WORKSPACE/extras/"
+      - name: zydra --version from the .deb (this runner, Debian 12)
+        run: |
+          deb=$(ls "$GITHUB_WORKSPACE"/extras/*.deb)
+          dpkg-deb -I "$deb"
+          sudo dpkg -i "$deb"
+          printed=$(/usr/bin/zydra --version)
+          echo "$printed"
+          case $printed in "zydra ${TAG#v}" | "zydra ${TAG#v} "*) ;; *) false ;; esac
+          sudo dpkg -r zydra
+          docker run --rm -v "$GITHUB_WORKSPACE/extras:/extras:ro" -e "VERSION=${TAG#v}" debian:12 sh -ec '
+            apt-get install -y /extras/*.deb
+            printed=$(/usr/bin/zydra --version)
+            echo "$printed"
+            case $printed in "zydra $VERSION" | "zydra $VERSION "*) ;; *) false ;; esac'
+      - name: zydra --version from the .rpm
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE/extras:/extras:ro" -e "VERSION=${TAG#v}" fedora:latest sh -ec '
+            rpm -qip /extras/*.rpm
+            # The .rpm is unsigned (the release has SHA256SUMS and attestations);
+            # RPM 6 refuses that by default.
+            rpm -i --nosignature /extras/*.rpm
+            printed=$(/usr/bin/zydra --version)
+            echo "$printed"
+            case $printed in "zydra $VERSION" | "zydra $VERSION "*) ;; *) false ;; esac'
+      - name: Build the AppImage
+        run: |
+          sh packaging/appimage/fetch-tools.sh "$APPIMAGE_ARCH" "$RUNNER_TEMP/appimage-tools"
+          sh packaging/appimage/build.sh "$RUNNER_TEMP/zydra-client-$TARGET" "$APPIMAGE_ARCH" "$GITHUB_WORKSPACE/extras" "$RUNNER_TEMP/appimage-tools" "$GITHUB_REPOSITORY"
+      - name: zydra --version from the AppImage (Ubuntu 24.04, Debian 12; extract-and-run and the open-a-terminal path)
+        run: sh packaging/appimage/test.sh "$GITHUB_WORKSPACE/extras/zydra-$APPIMAGE_ARCH.AppImage" "${TAG#v}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: extras-linux-packages-${{ matrix.arch }}
+          path: extras/
+
+  # Creates the GitHub Release with every file at once.
+  host:
+    needs:
+      - plan
+      - third-party
+      - build-local-artifacts
+      - build-global-artifacts
+      - freebsd
+      - linux-packages
+    # Only run if plan, local and global didn't fail (skipped is fine)
+    if: ${{ always() && needs.plan.result == 'success' && needs.third-party.result == 'success' && (needs.freebsd.result == 'success' || needs.freebsd.result == 'failure') && needs.linux-packages.result == 'success' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: zydra-client
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+      MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+    runs-on: ubuntu-22.04
+    outputs:
+      val: ${{ steps.host.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install cached dist
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      # Fetch artifacts from scratch-storage
+      - name: Fetch artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: zydra-client/target/distrib/
+          merge-multiple: true
+      - id: host
+        shell: bash
+        run: |
+          dist host "$TAG_FLAG" --steps=upload --steps=release --output-format=json > dist-manifest.json
+          echo "artifacts uploaded and released successfully"
+          cat dist-manifest.json
+          echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: "Upload dist-manifest.json"
+        uses: actions/upload-artifact@v6
+        with:
+          # Overwrite the previous copy
+          name: artifacts-dist-manifest
+          path: zydra-client/dist-manifest.json
+      # Create a GitHub Release while uploading all files to it
+      - name: "Download GitHub Artifacts"
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: Download the FreeBSD archive, the .deb, .rpm, AppImage and .pkg files
+        uses: actions/download-artifact@v7
+        with:
+          pattern: extras-*
+          path: artifacts
+          merge-multiple: true
+      - name: Download THIRD_PARTY.txt
+        uses: actions/download-artifact@v7
+        with:
+          name: third-party
+          path: artifacts
+      - name: Cleanup
+        working-directory: artifacts
+        run: |
+          # Remove the granular manifests
+          rm -f ./*-dist-manifest.json
+      # A file signed or replaced after dist wrote its checksum would ship
+      # with a wrong one; stop instead.
+      - name: Check every checksum file
+        working-directory: artifacts
+        run: |
+          # dist's checksum files can end with an empty line, which --strict
+          # calls improperly formatted; the released copies lose it.
+          sed -i '/^$/d' ./*.sha256 sha256.sum
+          for file in *.sha256; do
+            sha256sum --check --strict "$file"
+          done
+          sha256sum --check --strict sha256.sum
+          tar -tzf source.tar.gz | grep -qx '[^/]*/zydra-proto/Cargo.toml'
+      # The AUR packages' PKGBUILDs, filled for this release, so `makepkg -si`
+      # works without the AUR (and SHA256SUMS and the attestation cover them).
+      - name: zydra.PKGBUILD and zydra-bin.PKGBUILD
+        run: |
+          sh packaging/render.sh "${TAG#v}" "$GITHUB_REPOSITORY" "$GITHUB_WORKSPACE/artifacts" "$RUNNER_TEMP/rendered-aur" aur
+          for pkg in zydra zydra-bin; do
+            cp "$RUNNER_TEMP/rendered-aur/aur/$pkg/PKGBUILD" "$GITHUB_WORKSPACE/artifacts/$pkg.PKGBUILD"
+          done
+      - name: SHA256SUMS
+        working-directory: artifacts
+        run: |
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cat SHA256SUMS
+      - name: Sign SHA256SUMS (minisign)
+        if: env.MINISIGN_SECRET_KEY != ''
+        working-directory: artifacts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$RUNNER_TEMP/minisign.key"
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS
+          rm -f "$RUNNER_TEMP/minisign.key"
+      - name: Attest the release files
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ github.workspace }}/artifacts/*
+      - name: Create GitHub Release
+        working-directory: .
+        env:
+          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
+          ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
+          ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
+          RELEASE_COMMIT: "${{ github.sha }}"
+        run: |
+          # Write and read notes from a file to avoid quoting breaking things
+          echo "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
+
+          # shellcheck disable=SC2086 # PRERELEASE_FLAG is empty or one flag
+          gh release create "$TAG" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+
+  # The registry files (AUR, Void, winget, Chocolatey, NUR, the Homebrew
+  # formula) filled from the release's own assets and checked with each
+  # registry's tools. Always runs, so every release checks the templates;
+  # only the publishing jobs below are gated.
+  render-packages:
+    needs:
+      - plan
+      - host
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: zydra-client
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # render.sh hashes source.tar.gz for fetchzip with `nix hash path`.
+      - uses: cachix/install-nix-action@v31
+      - name: Render
+        run: |
+          gh release download "$TAG" --dir "$RUNNER_TEMP/assets"
+          sh packaging/render.sh "${TAG#v}" "$GITHUB_REPOSITORY" "$RUNNER_TEMP/assets" "$GITHUB_WORKSPACE/rendered"
+          find "$GITHUB_WORKSPACE/rendered" -type f -print
+      - name: Check the winget manifests (schema)
+        run: |
+          pipx install check-jsonschema
+          sh packaging/check.sh winget "$GITHUB_WORKSPACE/rendered"
+      - name: Check the Chocolatey package (choco pack)
+        run: sh packaging/check.sh chocolatey "$GITHUB_WORKSPACE/rendered"
+      - uses: Homebrew/actions/setup-homebrew@2026.12.07.1
+      - name: Check the Homebrew formula (style, audit, install, test)
+        run: sh packaging/check.sh homebrew "$GITHUB_WORKSPACE/rendered" "$RUNNER_TEMP/assets"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rendered-packages
+          path: rendered/
+
+  # Publishing: off until the package names are settled (the names
+  # `zydra`, AUR `zydra` and `zydra-bin`, Homebrew `zydra-sh/tap/zydra`, winget
+  # `Zydra.Zydra`, Chocolatey `zydra`, apt `zydra`, pacman `zydra-bin`) and the
+  # package accounts exist. Turn on with the repository variable
+  # PUBLISH_PACKAGES = 'true'.
+  # Prereleases never publish.
+  homebrew:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      # Over SSH with the tap's write deploy key; checkout keeps it for the
+      # push below.
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.HOMEBREW_TAP }}
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - uses: actions/download-artifact@v7
+        with:
+          name: rendered-packages
+          path: rendered
+      - name: Commit Formula/zydra.rb
+        working-directory: tap
+        run: |
+          mkdir -p Formula
+          cp ../rendered/homebrew/Formula/zydra.rb Formula/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula
+          git commit -m "zydra ${TAG#v}"
+          git push
+
+  winget:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: windows-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      # A classic PAT with public_repo (wingetcreate refuses fine-grained
+      # ones); wingetcreate reads it from this variable, so it stays out of
+      # the command line and the log. The pull request comes from a fork of
+      # microsoft/winget-pkgs under the token's account, which must have
+      # signed Microsoft's CLA.
+      WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: rendered-packages
+          path: rendered
+      - name: Open the winget-pkgs pull request
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          .\wingetcreate.exe submit "rendered\winget\manifests\z\Zydra\Zydra\$version"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  chocolatey:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: windows-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: rendered-packages
+          path: rendered
+      - name: Pack and push
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          choco pack rendered\chocolatey\zydra.nuspec --outputdirectory nupkg
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          choco push "nupkg\zydra.$version.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # Two AUR packages: zydra builds the tag's source.tar.gz, zydra-bin
+  # installs the musl archives. The action writes .SRCINFO again from the
+  # rendered PKGBUILD with makepkg. Skipped, with a notice, while
+  # AUR_SSH_PRIVATE_KEY is not set.
+  aur:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pkg: [zydra, zydra-bin]
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+    steps:
+      - name: Skip without AUR_SSH_PRIVATE_KEY
+        if: env.AUR_SSH_PRIVATE_KEY == ''
+        run: echo "::notice title=AUR skipped::AUR_SSH_PRIVATE_KEY is not set; ${{ matrix.pkg }} was not pushed to the AUR."
+      - uses: actions/download-artifact@v7
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        with:
+          name: rendered-packages
+          path: rendered
+      - uses: KSXGitHub/github-actions-deploy-aur@v4
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        with:
+          pkgname: ${{ matrix.pkg }}
+          pkgbuild: rendered/aur/${{ matrix.pkg }}/PKGBUILD
+          commit_username: Zydra
+          commit_email: hello@zydra.sh
+          ssh_private_key: ${{ env.AUR_SSH_PRIVATE_KEY }}
+          commit_message: ${{ matrix.pkg }} ${{ needs.plan.outputs.tag }}
+
+  # Skipped, with a notice, while NUR_TOKEN or NUR_REPO is not set.
+  nur:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      NUR_TOKEN: ${{ secrets.NUR_TOKEN }}
+      NUR_REPO: ${{ vars.NUR_REPO }}
+    steps:
+      - name: Skip without NUR_TOKEN and NUR_REPO
+        if: env.NUR_TOKEN == '' || env.NUR_REPO == ''
+        run: echo "::notice title=NUR skipped::NUR_TOKEN or NUR_REPO is not set; pkgs/zydra was not pushed."
+      - uses: actions/checkout@v6
+        if: env.NUR_TOKEN != '' && env.NUR_REPO != ''
+        with:
+          repository: ${{ env.NUR_REPO }}
+          token: ${{ env.NUR_TOKEN }}
+          path: nur
+      - uses: actions/download-artifact@v7
+        if: env.NUR_TOKEN != '' && env.NUR_REPO != ''
+        with:
+          name: rendered-packages
+          path: rendered
+      - name: Commit pkgs/zydra
+        if: env.NUR_TOKEN != '' && env.NUR_REPO != ''
+        working-directory: nur
+        run: |
+          mkdir -p pkgs/zydra
+          cp ../rendered/nur/pkgs/zydra/* pkgs/zydra/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pkgs/zydra
+          git commit -m "zydra ${TAG#v}"
+          git push
+
+  # The signed apt repository: the release's .deb files join the pool of the
+  # Pages repository in the variable APT_REPO (owner/name, served from its
+  # default branch, pushed over SSH with its write deploy key), signed with
+  # APT_SIGNING_KEY, which must be the key in packaging/apt/zydra.asc. Served
+  # at APT_URL, by default https://<owner>.github.io/<name>.
+  apt:
+    needs:
+      - plan
+      - host
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      APT_REPO: ${{ vars.APT_REPO }}
+      APT_URL: ${{ vars.APT_URL }}
+      APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+      APT_KEY_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: client
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.APT_REPO }}
+          ssh-key: ${{ secrets.APT_REPO_DEPLOY_KEY }}
+          path: apt
+      - name: Add the .deb files and sign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          gh release download "$TAG" --pattern '*.deb' --dir "$RUNNER_TEMP/debs"
+          export GNUPGHOME=$RUNNER_TEMP/gnupg
+          install -d -m 0700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          # Sign with the key users were told to trust: a secret for any
+          # other key has no secret part for this fingerprint and fails here.
+          APT_KEY_ID=$(gpg --batch --with-colons --show-keys client/zydra-client/packaging/apt/zydra.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+          export APT_KEY_ID
+          owner=${APT_REPO%%/*}
+          url=${APT_URL:-https://${owner,,}.github.io/${APT_REPO#*/}}
+          sh client/zydra-client/packaging/apt/repo.sh "$RUNNER_TEMP/debs" apt "$url"
+          rm -rf "$GNUPGHOME"
+      - name: Install from the repository (Ubuntu 24.04, Debian 12)
+        run: sh client/zydra-client/packaging/apt/test.sh apt "${TAG#v}"
+      - name: Commit and push
+        working-directory: apt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "zydra ${TAG#v}"
+          git push
+
+  # The signed pacman repository: zydra-bin for x86_64 and aarch64, built
+  # from the rendered PKGBUILD in an archlinux container, joins the Pages
+  # repository in the variable ARCH_REPO (owner/name, served from its default
+  # branch, pushed over SSH with its write deploy key) at <arch>/zydra.db,
+  # signed with ARCH_SIGNING_KEY, which must be the key in
+  # packaging/arch/zydra.asc.
+  arch:
+    needs:
+      - plan
+      - host
+      - render-packages
+    if: ${{ vars.PUBLISH_PACKAGES == 'true' && !fromJson(needs.host.outputs.val).announcement_is_prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      ARCH_SIGNING_KEY: ${{ secrets.ARCH_SIGNING_KEY }}
+      ARCH_KEY_PASSPHRASE: ${{ secrets.ARCH_SIGNING_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: client
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.ARCH_REPO }}
+          ssh-key: ${{ secrets.ARCH_REPO_DEPLOY_KEY }}
+          path: arch
+      - uses: actions/download-artifact@v7
+        with:
+          name: rendered-packages
+          path: rendered
+      - name: Build zydra-bin (x86_64, aarch64), sign, add to the repository
+        run: |
+          gh release download "$TAG" --pattern 'zydra-client-*-unknown-linux-musl.tar.xz' --dir "$RUNNER_TEMP/assets"
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" -v "$RUNNER_TEMP/assets:/assets:ro" -w /w \
+            -e ARCH_SIGNING_KEY -e ARCH_KEY_PASSPHRASE archlinux:latest \
+            sh client/zydra-client/packaging/arch/repo.sh rendered/aur/zydra-bin/PKGBUILD /assets arch
+          sudo chown -R "$(id -u):$(id -g)" arch
+      - name: Install from the repository (archlinux)
+        run: sh client/zydra-client/packaging/arch/test.sh arch "${TAG#v}"
+      - name: Commit and push
+        working-directory: arch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "zydra ${TAG#v}"
+          git push

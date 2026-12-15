@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Desktop Entry]
+Type=Application
+Name=Zydra
+GenericName=Zydra client
+Comment=Multiplexer locally. Desktop at ssh zydra.sh.
+Exec=zydra
+Icon=zydra
+Terminal=true
+Categories=Network;RemoteAccess;
+Keywords=zydra;ssh;desktop;remote;

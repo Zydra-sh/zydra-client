@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-timeline-format"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Zydra timeline recording format: chunked segments, index, seek, branch tree, markers."
+publish = false
+
+[features]
+default = ["std"]
+# File-backed timeline store (crash recovery, sealing, range deletion on disk).
+# The reader and the in-memory writer build without it, for wasm32-unknown-unknown.
+std = []
+
+[dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+
+[[example]]
+name = "synthetic_session"
+required-features = ["std"]
+
+[[example]]
+name = "landing_demo"
+required-features = ["std"]

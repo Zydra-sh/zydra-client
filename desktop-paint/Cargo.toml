@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-desktop-paint"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "The compositor's pixel drawing (canvas and font, window chrome, cell rows, the status bar) and the pixel composition of a recorded desktop; shared by the desktop and the wasm32 web player."
+publish = false
+
+[dependencies]
+# Without its `std` feature anyhow captures no backtraces, which would link
+# a symbol demangler into the web player.
+anyhow = { version = "1", default-features = false }
+fontdue = "0.9"
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+zydra-timeline-format = { path = "../timeline-format", default-features = false }
+
+[features]
+default = ["embedded-font", "live-desktop"]
+# The vendored JetBrains Mono and its fallback faces built in. The web
+# player leaves them out and passes the font files in at run time
+# (`canvas::set_font`, `canvas::set_fallback_font`).
+embedded-font = []
+# What only the running desktop shows: the status bar's live items (the
+# workspace name editor, the identity, maintenance, an agent's status, the
+# SSH agent warning, transient hints, the connection, the timeline bar,
+# published ports, the update dot, the phone mark) and every graphics cell
+# other than a keycap and the segment arrow. A recording's bar has none of
+# them. The web player leaves this out, so its wasm carries none of their
+# drawing: without it `status::footer` builds a recording's bar whatever
+# live items its input names, and `GraphicCell::raster` refuses the other
+# graphics.
+live-desktop = []
+
+[dev-dependencies]
+# The evidence renders (`cosmoja::preview` tests) write PNG files.
+png = "0.18"

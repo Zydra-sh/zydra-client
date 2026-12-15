@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 25de5c4fffb9f4a670d488d5c10f79b05187f9dc642d6d06180c989852ae31d9 # shrinks to steps = [Advance(53486), Overlay { id: 0, show: true }, Advance(3654)], a = 61344, b = 2
+cc ecf631993241a63dcabd718b07f41363216a9969a6f91edbfb529889d2fca3eb # shrinks to steps = [Window { pane: 0, left: 0, top: 0, width: 1, height: 1, title: 0 }], a = 0, b = 0
+cc c09735a9a3f79bb23197636ca0a38ef9ba72d252579e389b1965d5eb87ffb81f # shrinks to steps = [Advance(2), Overlay { id: 0, show: true }], a = 65535, b = 16384

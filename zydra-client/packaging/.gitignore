@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Release inputs (the binary, THIRD_PARTY.txt) and rendered templates.
+/staging/
+/out/

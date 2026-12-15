@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+# The release zip (zydra.exe, LICENSE, THIRD_PARTY.txt, flat: dist's zips
+# have no top directory), installed portable: no elevation, winget keeps
+# the archive's files and links the command.
+PackageIdentifier: Zydra.Zydra
+PackageVersion: "@VERSION@"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: zydra.exe
+    PortableCommandAlias: zydra
+Commands:
+  - zydra
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/@REPO@/releases/download/v@VERSION@/zydra-client-x86_64-pc-windows-msvc.zip
+    # Quoted: an all-digit hash would parse as a YAML number.
+    InstallerSha256: "@SHA256:zydra-client-x86_64-pc-windows-msvc.zip@"
+ManifestType: installer
+ManifestVersion: 1.28.0

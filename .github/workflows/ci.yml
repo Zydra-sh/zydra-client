@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Build and test on every OS the client ships for. In the private repository
+# this file is backend/zydra-client/ci/ci.yml; backend/scripts/public-export.sh
+# puts it at .github/workflows/ci.yml, in the root of the workspace of
+# zydra-client/, zydra-proto/, desktop-paint/ and timeline-format/, beside
+# proto-web/ (a workspace of its own) and ui/.
+# release.yml runs it first (workflow_call), so no release skips the tests.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  # By hand, from the Actions tab or `gh workflow run ci.yml`.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub's arm64 Linux runners are free for public repositories
+        # only; while the repository is private the job would wait for one
+        # forever, so it runs on the other three. GitHub retired macos-14
+        # (jobs on it were cancelled at once, 2026-12-12); macos-15 is arm64.
+        os: ${{ fromJSON(github.event.repository.private && '["ubuntu-latest", "macos-15", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-15", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build zydra
+        run: cargo build --locked
+      # The unit tests (keymap, input parser, probe replies, frame diff,
+      # CellText, presenters, config, key order and host keys) and the
+      # public fake-server tests: tests/fake_server.rs, tests/keys.rs,
+      # tests/app.rs, tests/screen.rs (zydra in a pseudo-terminal, ConPTY on
+      # Windows), tests/local.rs, tests/kitty.rs, tests/sixel.rs,
+      # tests/login.rs, tests/update.rs.
+      # --no-fail-fast: every test file runs even after one fails, so a run
+      # on an OS nobody here can test reports everything at once.
+      - name: Test zydra
+        run: cargo test --locked --no-fail-fast
+      - name: zydra --version
+        shell: bash
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "zydra-client") | .version')
+          printed=$(cargo run --locked --quiet -- --version)
+          echo "$printed"
+          # "zydra VERSION", and " (local desktop preview)" while the local
+          # desktop is a preview.
+          case $printed in "zydra $version" | "zydra $version "*) ;; *) exit 1 ;; esac
+      # The crates zydra builds from, one at a time, each with its own
+      # features (a workspace-wide run would unify them with the client's).
+      - name: Test zydra-proto
+        run: cargo test --locked -p zydra-proto --all-features
+      - name: Test zydra-desktop-paint
+        run: cargo test --locked -p zydra-desktop-paint
+      - name: Test zydra-timeline-format
+        run: cargo test --locked -p zydra-timeline-format
+
+  # proto-web is the web app's wasm core over zydra-proto's client session;
+  # its tests run natively.
+  proto-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: proto-web -> target
+      - name: Test proto-web
+        working-directory: proto-web
+        run: cargo test --locked
+      - name: Build proto-web for wasm32
+        working-directory: proto-web
+        run: cargo build --locked --release --target wasm32-unknown-unknown
+
+  # Tier 2: FreeBSD builds and runs its unit tests natively in a VM.
+  # release.yml cross-builds the shipped binary with cargo zigbuild and runs
+  # it in the same kind of VM.
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build, unit tests and --version in a FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg install -y curl
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          run: |
+            set -e
+            . "$HOME/.cargo/env"
+            cargo build --locked
+            cargo test --locked --bins
+            ./target/debug/zydra --version
+
+  # The flake (flake.nix at the root): `nix flake check` builds the package
+  # for the runner's system and evaluates every system's outputs, then the
+  # built binary runs.
+  nix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: nix flake check
+        run: nix flake check --print-build-logs
+      - name: nix run . -- --version
+        run: nix run . -- --version

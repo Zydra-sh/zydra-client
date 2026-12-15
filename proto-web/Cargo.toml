@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-proto-web"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "The web app's protocol core: zydra-proto's framing, inflate and mirror behind a C ABI, compiled to wasm32 for the site."
+publish = false
+
+# Its own workspace: the backend workspace builds natively, this crate
+# builds for wasm32-unknown-unknown with its own lock.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zydra-proto = { path = "../zydra-proto", features = ["client"] }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+# Size first: the site has a budget for this file (flake.nix, protoWebFor).
+# "z" takes about 55 KB off "s" (2026-12-05, recipe v2: 582535 bytes with
+# it, 638280 without). Inflate keeps "s": it carries every big frame, and
+# at "s" it is smaller than at "z" too.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.miniz_oxide]
+opt-level = "s"

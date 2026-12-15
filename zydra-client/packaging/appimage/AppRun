@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# The AppImage's entry point. zydra is a terminal program, so:
+#   - in a terminal, with arguments, or with no display to open a window on,
+#     it runs zydra right here;
+#   - started with no terminal (a double-click in a file manager), it opens a
+#     terminal emulator that runs this AppImage again: $TERMINAL,
+#     x-terminal-emulator, kitty, ghostty, gnome-terminal, konsole, xterm,
+#     the first one found. That window stays open after zydra fails, so its
+#     message can be read.
+# It runs the AppImage again (not the mounted copy of zydra) because some
+# terminals (gnome-terminal) return at once, and the mount goes away when
+# this script ends.
+here=$(dirname "$(readlink -f "$0")")
+zydra=${APPDIR:-$here}/usr/bin/zydra
+
+if [ -n "${ZYDRA_APPIMAGE_WINDOW:-}" ]; then
+    unset ZYDRA_APPIMAGE_WINDOW
+    "$zydra" "$@"
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '\nzydra exited with status %s. Press Enter to close this window. ' "$status"
+        read -r _
+    fi
+    exit "$status"
+fi
+
+if [ -t 0 ] || [ -t 1 ] || [ "$#" -gt 0 ] || { [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; }; then
+    exec "$zydra" "$@"
+fi
+
+self=${APPIMAGE:-$here/AppRun}
+
+# Opens terminal emulator $1 (a command, possibly with arguments, as
+# $TERMINAL may be) running this AppImage; returns when it is not installed.
+open_in() {
+    [ -n "$1" ] || return 0
+    program=${1%% *}
+    command -v "$program" > /dev/null 2>&1 || return 0
+    case ${program##*/} in
+        kitty) flag= ;;
+        gnome-terminal) flag=-- ;;
+        *) flag=-e ;;
+    esac
+    # shellcheck disable=SC2086 # $1 may carry arguments; $flag may be empty
+    exec $1 $flag env ZYDRA_APPIMAGE_WINDOW=1 "$self"
+}
+
+open_in "${TERMINAL:-}"
+for terminal in x-terminal-emulator kitty ghostty gnome-terminal konsole xterm; do
+    open_in "$terminal"
+done
+
+message="zydra runs in a terminal, and none was found. Open a terminal and run: $self"
+echo "$message" >&2
+if command -v notify-send > /dev/null 2>&1; then
+    notify-send --app-name=Zydra Zydra "$message"
+fi
+exit 1
