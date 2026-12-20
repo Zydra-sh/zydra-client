@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Maintainer: Zydra <hello@zydra.sh>
+# AUR package zydra: built from the release's source.tar.gz (the whole
+# repository at the tag, the Cargo workspace at its root). Template:
+# packaging/render.sh fills the @...@ fields and writes .SRCINFO beside it.
+pkgname=zydra
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Multiplexer locally. Desktop at ssh zydra.sh."
+arch=('x86_64' 'aarch64')
+url="https://zydra.sh"
+license=('AGPL-3.0-only')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+conflicts=('zydra-bin')
+# ring compiles C; makepkg's -flto in CFLAGS leaves objects rustc's linker
+# cannot read.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/@REPO@/releases/download/v$pkgver/source.tar.gz")
+sha256sums=('@SHA256:source.tar.gz@')
+
+prepare() {
+  cd "zydra-client-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "zydra-client-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p zydra-client
+}
+
+check() {
+  cd "zydra-client-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # The unit tests; the PTY and fake-server tests run in the repository's CI.
+  cargo test --frozen --release -p zydra-client --bins
+}
+
+package() {
+  cd "zydra-client-$pkgver"
+  install -Dm755 target/release/zydra "$pkgdir/usr/bin/zydra"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 zydra-client/THIRD_PARTY.txt "$pkgdir/usr/share/doc/$pkgname/THIRD_PARTY.txt"
+  install -Dm644 zydra-client/README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

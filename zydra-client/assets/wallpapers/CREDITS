@@ -1,0 +1,52 @@
+Cosmoja wallpapers: sources and licences
+
+Every wallpaper comes in a light and a dark variant, as <id>-light and
+<id>-dark, in JPEG and WebP. They are 3840x2160, except jacaranda, which keeps
+its own resolution (3000x1687); index.json gives each file's size.
+nix/wallpapers/make.py makes all of them; the changes listed below are its
+changes. The copies zydra embeds (zydra-client/assets/wallpapers) are those
+JPEGs scaled to 1920x1080 (src/wallpaper.rs).
+
+jacaranda (Jacaranda)
+  Jacaranda, supplied by Zydra's owner, used with permission.
+  File: nix/wallpapers/jacaranda.jpg (3000x2000).
+  Changes: cropped from 3:2 to 16:9, keeping the whole crown (150 px of sky
+           off the top, the rest off the bottom); the dark variant is darkened
+           gently with a faint vignette.
+
+lavender (Lavender)
+  Title: "20180708 Bombus 04"
+  Author: Flocci Nivis (https://commons.wikimedia.org/wiki/User:FlocciNivis)
+  Source: https://commons.wikimedia.org/wiki/File:20180708_Bombus_04.jpg
+  File: https://upload.wikimedia.org/wikipedia/commons/6/6c/20180708_Bombus_04.jpg
+  Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
+           https://creativecommons.org/licenses/by/4.0/
+  Changes: cropped to 16:9 and scaled to 3840x2160; the dark variant is
+           darkened, slightly desaturated and vignetted.
+
+dunes (Dunes)
+  Title: "Dunes at sunset along the southern edge of the dune field in
+          Great Sand Dunes National Park"
+  Author: NPS / Debra Miller (US National Park Service, NPS Natural Resources
+          on Flickr: https://www.flickr.com/photos/naturenps/18659276586/)
+  Source: https://commons.wikimedia.org/wiki/File:Dunes_at_sunset_along_the_southern_edge_of_the_dune_field_in_Great_Sand_Dunes_National_Park._NPS-Debra_Miller_(18659276586).jpg
+  File: https://upload.wikimedia.org/wikipedia/commons/c/c6/Dunes_at_sunset_along_the_southern_edge_of_the_dune_field_in_Great_Sand_Dunes_National_Park._NPS-Debra_Miller_%2818659276586%29.jpg
+  Licence: public domain, a work of the US federal government (National Park
+           Service). Credit given as a courtesy.
+  Changes: cropped to 16:9 and scaled; the light variant lifts the deepest
+           shadow a little; the dark variant is darkened and vignetted.
+
+grid (Grid)
+  Made for Zydra in nix/wallpapers/make.py: the site's cell grid as hairlines
+  on the site paper, with two faint glows from the site palette.
+  Licence: Zydra's own picture.
+
+dusk (Dusk)
+  Made for Zydra in nix/wallpapers/make.py: soft colour fields from the site
+  palette with film grain.
+  Licence: Zydra's own picture.
+
+contours (Contours)
+  Made for Zydra in nix/wallpapers/make.py: topographic lines over a seeded
+  noise field, in the site palette.
+  Licence: Zydra's own picture.

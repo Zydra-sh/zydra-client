@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- packaging/render.sh fills the @...@ fields. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>zydra</id>
+    <version>@VERSION@</version>
+    <packageSourceUrl>https://github.com/@REPO@/tree/main/zydra-client/packaging/chocolatey</packageSourceUrl>
+    <owners>Zydra</owners>
+    <title>Zydra client</title>
+    <authors>Zydra</authors>
+    <projectUrl>https://zydra.sh</projectUrl>
+    <iconUrl>https://zydra.sh/apple-touch-icon.png</iconUrl>
+    <copyright>Copyright Zydra</copyright>
+    <licenseUrl>https://github.com/@REPO@/blob/v@VERSION@/zydra-client/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/@REPO@</projectSourceUrl>
+    <docsUrl>https://github.com/@REPO@#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/@REPO@/issues</bugTrackerUrl>
+    <tags>zydra ssh terminal remote-desktop cli</tags>
+    <summary>Multiplexer locally. Desktop at ssh zydra.sh.</summary>
+    <description>Multiplexer locally. Desktop at ssh zydra.sh.
+
+zydra with no arguments opens a desktop in the terminal you already have open: shells and TUIs as windows, on your machine, with no account. zydra cloud opens your Zydra cloud desktop, the one ssh zydra.sh opens, and draws it locally, so hover, menus and typing answer without a round trip.
+
+The package downloads the release zip from GitHub (zydra.exe, LICENSE and THIRD_PARTY.txt), checks its SHA-256 and puts `zydra` on the PATH.</description>
+    <releaseNotes>https://github.com/@REPO@/releases/tag/v@VERSION@</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools/**" target="tools" />
+  </files>
+</package>

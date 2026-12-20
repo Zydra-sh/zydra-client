@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# cargo-about's settings for THIRD_PARTY.txt (packaging/third-party.sh).
+# A crate under a licence missing here fails the build, so a new licence is
+# a decision, not an accident.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    # clipboard-win and error-code, arboard's Windows backend: the Boost
+    # licence, permissive and GPL-compatible (FSF); its text ships anyway.
+    "BSL-1.0",
+    # webpki-roots, the Mozilla root certificates `zydra update` and the
+    # update check trust: a permissive data licence that asks only for its
+    # text, which ships.
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    # option-ext, through directories and dirs-sys: file-level copyleft,
+    # met by its unchanged source on crates.io.
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# The release targets: dist's five and the zigbuild FreeBSD build.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-freebsd",
+]
+# Linked code only.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# zydra-client and zydra-proto (publish = false) are the program itself,
+# under LICENSE.
+private = { ignore = true }
