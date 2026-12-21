@@ -1,0 +1,132 @@
+{
+  "camera": {
+    "horizontal": 154.0,
+    "vertical": 0.0
+  },
+  "floats": {
+    "mode": "tiling",
+    "windows": []
+  },
+  "fullscreen": null,
+  "name": "tiling-stack-of-two",
+  "ops": [
+    {
+      "id": 1,
+      "op": "open"
+    },
+    {
+      "id": 2,
+      "op": "open"
+    },
+    {
+      "direction": -1,
+      "op": "stack"
+    },
+    {
+      "id": 3,
+      "op": "open"
+    }
+  ],
+  "placed": [
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": false,
+        "bottom_right": false,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 1,
+      "rect": {
+        "height": 21,
+        "left": -150,
+        "top": 1,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": false,
+        "top_right": false
+      },
+      "id": 2,
+      "rect": {
+        "height": 21,
+        "left": -150,
+        "top": 22,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": true,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 3,
+      "rect": {
+        "height": 42,
+        "left": 4,
+        "top": 1,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    }
+  ],
+  "plane": {
+    "active_row": 0,
+    "focused": 3,
+    "rows": [
+      {
+        "anchor_x": 1,
+        "columns": [
+          {
+            "virtual_x": 0,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 1,
+                "height_milli": 500
+              },
+              {
+                "app_id": 2,
+                "height_milli": 500
+              }
+            ]
+          },
+          {
+            "virtual_x": 1,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 3,
+                "height_milli": 1000
+              }
+            ]
+          }
+        ],
+        "established": true,
+        "remembered_focus": 3
+      }
+    ]
+  },
+  "size": {
+    "cols": 160,
+    "pixel_height": 900,
+    "pixel_width": 1600,
+    "rows": 45
+  }
+}

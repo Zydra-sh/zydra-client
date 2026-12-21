@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Template file for 'zydra'. Built from the release's source archive, which
+# holds zydra-client/ beside the crates it uses by path. packaging/render.sh
+# fills the @...@ fields.
+pkgname=zydra
+version=@VERSION@
+revision=1
+wrksrc="zydra-client-${version}"
+build_wrksrc=zydra-client
+build_style=cargo
+short_desc="Multiplexer locally. Desktop at ssh zydra.sh"
+maintainer="Zydra <hello@zydra.sh>"
+license="AGPL-3.0-only"
+homepage="https://zydra.sh"
+distfiles="https://github.com/@REPO@/releases/download/v${version}/source.tar.gz
+ https://github.com/@REPO@/releases/download/v${version}/THIRD_PARTY.txt"
+checksum="@SHA256:source.tar.gz@
+ @SHA256:THIRD_PARTY.txt@"
+skip_extraction="THIRD_PARTY.txt"
+
+post_install() {
+	vlicense LICENSE
+	vdoc "${XBPS_SRCDISTDIR}/${pkgname}-${version}/THIRD_PARTY.txt"
+}

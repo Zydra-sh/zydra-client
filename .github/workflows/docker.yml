@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The container images, built by hand from a released tag (Actions, "Run
+# workflow"): ghcr.io/zydra-sh/zydra:VERSION (full) and :VERSION-slim, for
+# linux/amd64 and linux/arm64, from packaging/docker/ and that release's
+# static musl binaries, checked against its SHA256SUMS. No other registry.
+# backend/scripts/public-export.sh puts this file at
+# .github/workflows/docker.yml in the public repository, whose root is the
+# workspace with zydra-client/ in it.
+#
+# Before pushing, both amd64 images run packaging/docker/smoke.sh on this
+# runner: healthy, a key logs in, `zydra relay` starts the desktop and it
+# outlives the connection, root and passwords are refused.
+#
+# The first push makes the package private on GHCR; set it public once in
+# the organisation's package settings. The image's source label links it
+# to this repository.
+name: Container images
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A released tag, for example v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/zydra-sh/zydra
+    steps:
+      - name: The tag is a version
+        run: |
+          case $TAG in
+          v[0-9]*.[0-9]*.[0-9]*) echo "VERSION=${TAG#v}" >> "$GITHUB_ENV" ;;
+          *) echo "::error::$TAG is not vX.Y.Z"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Fetch the static binaries and check them against SHA256SUMS
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'zydra-client-x86_64-unknown-linux-musl.tar.xz' \
+            --pattern 'zydra-client-aarch64-unknown-linux-musl.tar.xz' \
+            --pattern SHA256SUMS
+          sha256sum --check --ignore-missing --strict SHA256SUMS
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*}
+            target=${pair#*:}-unknown-linux-musl
+            grep -q " \*\?zydra-client-$target.tar.xz\$" SHA256SUMS
+            tar -xJf "zydra-client-$target.tar.xz"
+            install -D -m 755 "zydra-client-$target/zydra" "$GITHUB_WORKSPACE/zydra-client/packaging/docker/bin/$arch/zydra"
+          done
+          "$GITHUB_WORKSPACE/zydra-client/packaging/docker/bin/amd64/zydra" --version
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Smoke both amd64 images
+        working-directory: zydra-client/packaging/docker
+        run: |
+          set -eu
+          for target in slim full; do
+            docker buildx build --load --platform linux/amd64 --target "$target" --build-arg "VERSION=$VERSION" -t "zydra-smoke:$target" .
+            sh smoke.sh "zydra-smoke:$target" "$target"
+            docker image inspect "zydra-smoke:$target" --format "$target: {{.Size}} bytes"
+          done
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push, full and slim, amd64 and arm64
+        working-directory: zydra-client/packaging/docker
+        run: |
+          set -eu
+          docker buildx build --push --platform linux/amd64,linux/arm64 --target full \
+            --build-arg "VERSION=$VERSION" -t "$IMAGE:$VERSION" .
+          docker buildx build --push --platform linux/amd64,linux/arm64 --target slim \
+            --build-arg "VERSION=$VERSION" -t "$IMAGE:$VERSION-slim" .
+          echo "Pushed $IMAGE:$VERSION and $IMAGE:$VERSION-slim" >> "$GITHUB_STEP_SUMMARY"

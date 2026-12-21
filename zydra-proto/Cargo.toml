@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-proto"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Zydra client protocol: message types, framing, validation and optional streaming deflate."
+readme = "README.md"
+publish = false
+
+[features]
+# One streaming deflate compressor and decompressor per connection, for
+# transports without their own compression (the SSH subsystem).
+deflate = ["dep:flate2"]
+# The client's side of a connection (`client::Session`), shared by the web
+# app's `proto-web` and the native client.
+client = ["deflate"]
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c0d4d99c463aae207eb47181a4f85bb11b2ebfe136331e3cd0ab3647e5e63fe5 # shrinks to cut = 0.0, tree_garbage = 0
+cc 6471c1ae9de7dbdf92836d7ad9fd0a7aec5efd715cb07e97161474e4e1fbcefa # shrinks to cut = 0.10163468036526763, tree_garbage = 0

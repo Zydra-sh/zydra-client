@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The client and the crates it builds from. proto-web, the web app's wasm
+# core, is a workspace of its own, with its own lock and a release
+# profile sized for the site.
+[workspace]
+resolver = "3"
+members = ["zydra-client", "zydra-proto", "desktop-paint", "timeline-format", "zydra-layout", "zydra-term-input"]
+exclude = ["proto-web"]
+# `cargo build` and `cargo test` here build and test zydra. The other
+# members test with `-p`, one at a time, so each sees its own features.
+default-members = ["zydra-client"]
+
+# opt-level 3, not "s": the pixel loops (tile copies, masks, hashes,
+# PNG encoding) and the renderer. CloudPerf, 2026-12-14, zydra cloud on the
+# same desktop back to back: render 0.56 -> 0.32 ms and paint 0.51 -> 0.31
+# ms per draw, client CPU 28-29% -> 18-20% in browser phases; binary 10.8 ->
+# 13.5 MB.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The profile `dist` builds with.
+[profile.dist]
+inherits = "release"
+
+# cargo-dist 0.31. FreeBSD is not a dist target ("Unrecognized target"); a
+# separate job builds it with cargo zigbuild. No `homebrew` installer: the
+# tap's formula is packaging/homebrew/zydra.rb, rendered with the other
+# registries' files (packaging/render.sh). Publishing waits for
+# release.yml's PUBLISH_PACKAGES.
+[workspace.metadata.dist]
+cargo-dist-version = "0.31.0"
+ci = "github"
+hosting = "github"
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+installers = ["shell", "powershell", "msi"]
+install-path = "CARGO_HOME"
+# `zydra update` (src/update.rs) reads dist's install receipt and runs the
+# release's installer itself, so no separate updater program is installed.
+install-updater = false
+# ci: the release workflow is outcome 13's (ci/). msi: wix/main.wxs is
+# edited by hand to install LICENSE and THIRD_PARTY.txt beside bin\, which
+# dist's generated template does not.
+allow-dirty = ["ci", "msi"]
+
+# dist 0.31's own picks for the Macs, macos-13 and macos-14, are runner
+# images GitHub has retired (2026-12-12: no longer in actions/runner-images'
+# list, and CI jobs on macos-14 were cancelled at once).
+[workspace.metadata.dist.github-custom-runners]
+aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
+x86_64-apple-darwin = "macos-15-intel"
+aarch64-apple-darwin = "macos-15"

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-layout"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Zydra's Tiling (rows of columns, stacks, the camera) and Cosmoja's floating windows, generic over the window id; run by the guest desktop and the native client's local desktop."
+publish = false
+
+[dependencies]
+# Cosmoja's geometry, snap zones and work area.
+zydra-proto = { path = "../zydra-proto" }
+# Rect, CornerMask, Visible, AppSize and cell_pixels; no fonts, no live
+# desktop parts (the client links it the same way).
+zydra-desktop-paint = { path = "../desktop-paint", default-features = false }
+# The guest saves the plane inside its workspace JSON.
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# The guest's generated plane and layout properties, moved with their tests.
+proptest = "1"
+# The guest scene fixtures (`zydra-client/tests/fixtures/guest-scenes`).
+serde_json = "1"
