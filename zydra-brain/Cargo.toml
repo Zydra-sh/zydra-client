@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-brain"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "zydra brain: the notes in ~/notes and their links as a turning 3D graph, drawn on the CPU into the terminal with Kitty graphics; shared by the native client's local desktop and the guest desktop."
+publish = false
+
+[dependencies]
+# The notes folder as a graph (`zydra_agentd::graph`).
+zydra-agentd = { path = "../zydra-agentd" }
+# Labels and cards in the desktop's JetBrains Mono, which the caller hands in.
+fontdue = "0.9"
+# Pictures for terminals that take only direct transfers (the guest's).
+png = "0.18"
+# Raw mode, the window size, poll and POSIX shared memory.
+libc = "0.2"
+serde_json = "1"

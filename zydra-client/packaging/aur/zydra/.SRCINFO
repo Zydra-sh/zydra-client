@@ -1,0 +1,17 @@
+pkgbase = zydra
+	pkgdesc = Multiplexer locally. Desktop at ssh zydra.sh.
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = https://zydra.sh
+	arch = x86_64
+	arch = aarch64
+	license = AGPL-3.0-only
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	conflicts = zydra-bin
+	options = !lto
+	source = zydra-@VERSION@.tar.gz::https://github.com/@REPO@/releases/download/v@VERSION@/source.tar.gz
+	sha256sums = @SHA256:source.tar.gz@
+
+pkgname = zydra

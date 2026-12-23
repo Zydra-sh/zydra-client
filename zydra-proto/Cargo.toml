@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-proto"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Zydra client protocol: message types, framing, validation and optional streaming deflate."
+readme = "README.md"
+publish = false
+
+[features]
+# One streaming deflate compressor and decompressor per connection, for
+# transports without their own compression (the SSH subsystem).
+deflate = ["dep:flate2"]
+# The client's side of a connection (`client::Session`), shared by the web
+# app's `proto-web` and the native client.
+client = ["deflate"]
+# The view family (family 6: the host menus, the viewer's Tiling plane)
+# and the client's guesses over the mirror (`Mirror::predict`). The
+# desktop and the native client use it. The web app offers none of its
+# capabilities (VIEW_MENUS, VIEW_LAYOUT), so its wasm leaves it out: about
+# 56 KB of proto-web.wasm, which has a size budget (flake.nix).
+# It brings `provider` along, so the desktop and the native client get both.
+view = ["provider"]
+# The provider family (family 7: a desktop's windows without placement, for
+# a client that places them itself, `Capability::WINDOW_PROVIDER`). The web
+# app does not place windows, so its wasm leaves it out too.
+provider = []
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }

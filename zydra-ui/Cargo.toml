@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-ui"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Zydra's cell-grid UI framework: widgets measured height-for-width, rows and columns with flex sizes, frames, scroll regions, overlays, focus and theme roles, painted into cells and lowered to the cell rows, click targets and caret every desktop draws."
+publish = false
+
+[dependencies]
+zydra-proto = { path = "../zydra-proto" }
+zydra-desktop-paint = { path = "../desktop-paint", default-features = false }
+unicode-segmentation = "1.12"
+unicode-width = "0.2"

@@ -1,0 +1,218 @@
+{
+  "camera": {
+    "horizontal": 154.0,
+    "vertical": 0.0
+  },
+  "floats": {
+    "mode": "tiling",
+    "windows": []
+  },
+  "fullscreen": null,
+  "name": "tiling-five-columns",
+  "ops": [
+    {
+      "id": 1,
+      "op": "open"
+    },
+    {
+      "id": 2,
+      "op": "open"
+    },
+    {
+      "id": 3,
+      "op": "open"
+    },
+    {
+      "id": 4,
+      "op": "open"
+    },
+    {
+      "id": 5,
+      "op": "open"
+    },
+    {
+      "id": 2,
+      "op": "width",
+      "width": 500
+    },
+    {
+      "id": 3,
+      "op": "width",
+      "width": 400
+    },
+    {
+      "id": 3,
+      "op": "focus"
+    },
+    {
+      "id": 2,
+      "op": "focus"
+    }
+  ],
+  "placed": [
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 1,
+      "rect": {
+        "height": 42,
+        "left": -150,
+        "top": 1,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 2,
+      "rect": {
+        "height": 42,
+        "left": 4,
+        "top": 1,
+        "width": 76
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 3,
+      "rect": {
+        "height": 42,
+        "left": 82,
+        "top": 1,
+        "width": 60
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 4,
+      "rect": {
+        "height": 42,
+        "left": 144,
+        "top": 1,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 5,
+      "rect": {
+        "height": 42,
+        "left": 298,
+        "top": 1,
+        "width": 152
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    }
+  ],
+  "plane": {
+    "active_row": 0,
+    "focused": 2,
+    "rows": [
+      {
+        "anchor_x": 1,
+        "columns": [
+          {
+            "virtual_x": 0,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 1,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 1,
+            "width_milli": 500,
+            "windows": [
+              {
+                "app_id": 2,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 2,
+            "width_milli": 400,
+            "windows": [
+              {
+                "app_id": 3,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 3,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 4,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 4,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 5,
+                "height_milli": 1000
+              }
+            ]
+          }
+        ],
+        "established": true,
+        "remembered_focus": 2
+      }
+    ]
+  },
+  "size": {
+    "cols": 160,
+    "pixel_height": 900,
+    "pixel_width": 1600,
+    "rows": 45
+  }
+}

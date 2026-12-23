@@ -1,0 +1,181 @@
+{
+  "camera": {
+    "horizontal": 0.0,
+    "vertical": 0.0
+  },
+  "floats": {
+    "mode": "cosmoja",
+    "windows": [
+      {
+        "app_id": 1,
+        "geometry": {
+          "h": 1000,
+          "w": 333,
+          "x": 0,
+          "y": 0
+        },
+        "state": "normal",
+        "z": 2
+      },
+      {
+        "app_id": 2,
+        "geometry": {
+          "h": 1000,
+          "w": 333,
+          "x": 333,
+          "y": 0
+        },
+        "state": "maximised",
+        "z": 3
+      },
+      {
+        "app_id": 3,
+        "geometry": {
+          "h": 1000,
+          "w": 334,
+          "x": 666,
+          "y": 0
+        },
+        "state": "normal",
+        "z": 1
+      }
+    ]
+  },
+  "fullscreen": null,
+  "name": "cosmoja-three-floats",
+  "ops": [
+    {
+      "id": 1,
+      "op": "open"
+    },
+    {
+      "id": 2,
+      "op": "open"
+    },
+    {
+      "id": 3,
+      "op": "open"
+    },
+    {
+      "mode": "cosmoja",
+      "op": "layout"
+    },
+    {
+      "id": 1,
+      "op": "focus"
+    },
+    {
+      "id": 2,
+      "op": "float_state",
+      "state": "maximised"
+    }
+  ],
+  "placed": [
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 3,
+      "rect": {
+        "height": 40,
+        "left": 107,
+        "top": 2,
+        "width": 52
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 1,
+      "rect": {
+        "height": 40,
+        "left": 1,
+        "top": 2,
+        "width": 51
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    },
+    {
+      "content_visible": true,
+      "corners": {
+        "bottom_left": true,
+        "bottom_right": true,
+        "top_left": true,
+        "top_right": true
+      },
+      "id": 2,
+      "rect": {
+        "height": 42,
+        "left": 0,
+        "top": 1,
+        "width": 160
+      },
+      "row": 0,
+      "separator_top": false,
+      "title_only": false
+    }
+  ],
+  "plane": {
+    "active_row": 0,
+    "focused": 2,
+    "rows": [
+      {
+        "anchor_x": 1,
+        "columns": [
+          {
+            "virtual_x": 0,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 1,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 1,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 2,
+                "height_milli": 1000
+              }
+            ]
+          },
+          {
+            "virtual_x": 2,
+            "width_milli": 1000,
+            "windows": [
+              {
+                "app_id": 3,
+                "height_milli": 1000
+              }
+            ]
+          }
+        ],
+        "established": true,
+        "remembered_focus": 2
+      }
+    ]
+  },
+  "size": {
+    "cols": 160,
+    "pixel_height": 900,
+    "pixel_width": 1600,
+    "rows": 45
+  }
+}

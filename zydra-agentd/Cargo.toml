@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-agentd"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "zydra agentd: the desktop's ACP host (ZPKM). One adapter process per harness (claude-agent-acp, codex-acp), zydra-agentd/1 to the desktop on stdin and stdout, the session index and transcripts, and the zydra MCP server sessions start. Run by the native client's local desktop and by the guest desktop."
+publish = false
+
+[dependencies]
+zydra-agent-ui = { path = "../zydra-agent-ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+# Session tokens for the MCP socket.
+getrandom = "0.4"
+# Job hashes (`jobs::hash`).
+sha2 = "0.11"
+# Pictures an answer references (`media`): decoded in `agentd decode`.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+# ACP image content blocks.
+base64 = "0.22"
+
+[dev-dependencies]
+# The approval card's tests draw it from the adapters' payloads.
+zydra-desktop-paint = { path = "../desktop-paint", default-features = false }
+zydra-proto = { path = "../zydra-proto" }

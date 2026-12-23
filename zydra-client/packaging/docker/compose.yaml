@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# zydra's local desktop on this server. From your laptop:
+#   zydra ssh -p 2222 zydra@THIS-SERVER
+# (or `ssh -t -p 2222 zydra@THIS-SERVER zydra` from any terminal).
+# Put your public key in AUTHORIZED_KEYS, then `docker compose up -d`.
+services:
+  zydra:
+    # The full image: GUI apps and terminal-browser as windows. For
+    # terminals alone, ghcr.io/zydra-sh/zydra:0.3.0-slim, and drop
+    # security_opt below.
+    image: ghcr.io/zydra-sh/zydra:0.3.0
+    container_name: zydra
+    restart: unless-stopped
+    ports:
+      # The one port: sshd, keys only. Bind it to a VPN or LAN address
+      # (for example "100.64.0.1:2222:2222") to keep it off the internet.
+      - "2222:2222"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Etc/UTC
+      AUTHORIZED_KEYS: "ssh-ed25519 AAAA... you@laptop"
+    volumes:
+      # Your home inside: the desktop's state, your files, the host key.
+      - ./config:/config
+    # Firefox and Chromium (inside terminal-browser) need more than
+    # Docker's 64 MB of /dev/shm.
+    shm_size: "1gb"
+    # Chromium inside terminal-browser builds its sandbox from user
+    # namespaces, which Docker's default seccomp profile refuses, so the
+    # browser does not start. seccomp=unconfined lets it start, and also
+    # takes away the container's whole system call filter: any process in
+    # the container may make any system call the kernel allows. Leave this
+    # out if you don't run terminal-browser.
+    security_opt:
+      - seccomp=unconfined

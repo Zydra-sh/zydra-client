@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "zydra-term-input"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Keys, mouse, paste and focus encoded for programs in a terminal (Kitty keyboard protocol and xterm), and Zydra's key chords and host keymap; shared by the guest desktop and the native client's local desktop."
+publish = false
+
+[dependencies]
+zydra-proto = { path = "../zydra-proto" }

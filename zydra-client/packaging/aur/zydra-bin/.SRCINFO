@@ -1,0 +1,18 @@
+pkgbase = zydra-bin
+	pkgdesc = Multiplexer locally. Desktop at ssh zydra.sh.
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = https://zydra.sh
+	arch = x86_64
+	arch = aarch64
+	license = AGPL-3.0-only
+	provides = zydra
+	conflicts = zydra
+	options = !strip
+	options = !debug
+	source_x86_64 = https://github.com/@REPO@/releases/download/v@VERSION@/zydra-client-x86_64-unknown-linux-musl.tar.xz
+	sha256sums_x86_64 = @SHA256:zydra-client-x86_64-unknown-linux-musl.tar.xz@
+	source_aarch64 = https://github.com/@REPO@/releases/download/v@VERSION@/zydra-client-aarch64-unknown-linux-musl.tar.xz
+	sha256sums_aarch64 = @SHA256:zydra-client-aarch64-unknown-linux-musl.tar.xz@
+
+pkgname = zydra-bin
